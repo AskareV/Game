@@ -55,12 +55,25 @@ const STAT_DESC = {
   agi: 'Más velocidad de ataque, críticos y movimiento',
 };
 
-// tier: nivel de zona a partir del cual aparece el enemigo.
+// tier: nivel de zona a partir del cual aparece el enemigo. mini: título de su versión mini jefe.
 const ENEMY_TYPES = [
-  { id: 'slime',     name: 'Slime',      shape: 'slime', color: '#6ccf4f', tier: 1,  hp: 22,  atk: 4,  speed: 55,  xp: 6,  size: 12, aggro: 200 },
-  { id: 'bat',       name: 'Murciélago', shape: 'bat',   color: '#8a5cc9', tier: 2,  hp: 15,  atk: 4,  speed: 115, xp: 7,  size: 10, aggro: 260 },
-  { id: 'wolf',      name: 'Lobo',       shape: 'wolf',  color: '#8d8d96', tier: 3,  hp: 38,  atk: 7,  speed: 100, xp: 11, size: 13, aggro: 280 },
-  { id: 'skeleton',  name: 'Esqueleto',  shape: 'skel',  color: '#e8e4d4', tier: 4,  hp: 60,  atk: 10, speed: 70,  xp: 16, size: 12, aggro: 260 },
-  { id: 'orc',       name: 'Orco',       shape: 'orc',   color: '#6f8f3a', tier: 6,  hp: 100, atk: 15, speed: 68,  xp: 26, size: 15, aggro: 260 },
-  { id: 'golem',     name: 'Gólem',      shape: 'golem', color: '#7d7a72', tier: 8,  hp: 200, atk: 22, speed: 45,  xp: 45, size: 18, aggro: 220 },
+  { id: 'slime',    name: 'Slime',      shape: 'slime', color: '#6ccf4f', tier: 1,  hp: 22,  atk: 4,  speed: 55,  xp: 6,  size: 12, aggro: 200, mini: 'Rey' },
+  { id: 'bat',      name: 'Murciélago', shape: 'bat',   color: '#8a5cc9', tier: 2,  hp: 15,  atk: 4,  speed: 115, xp: 7,  size: 10, aggro: 260, mini: 'Vampiro' },
+  { id: 'wolf',     name: 'Lobo',       shape: 'wolf',  color: '#8d8d96', tier: 3,  hp: 38,  atk: 7,  speed: 100, xp: 11, size: 13, aggro: 280, mini: 'Alfa' },
+  { id: 'skeleton', name: 'Esqueleto',  shape: 'skel',  color: '#e8e4d4', tier: 4,  hp: 60,  atk: 10, speed: 70,  xp: 16, size: 12, aggro: 260, mini: 'Capitán' },
+  { id: 'orc',      name: 'Orco',       shape: 'orc',   color: '#6f8f3a', tier: 6,  hp: 100, atk: 15, speed: 68,  xp: 26, size: 15, aggro: 260, mini: 'Caudillo' },
+  { id: 'golem',    name: 'Gólem',      shape: 'golem', color: '#7d7a72', tier: 8,  hp: 200, atk: 22, speed: 45,  xp: 45, size: 18, aggro: 220, mini: 'Antiguo' },
+  { id: 'wraith',   name: 'Espectro',   shape: 'wraith', color: '#7fd6ff', tier: 11, hp: 150, atk: 24, speed: 90, xp: 55, size: 13, aggro: 300, mini: 'Errante' },
+  { id: 'demon',    name: 'Demonio',    shape: 'demon', color: '#c8382f', tier: 15, hp: 280, atk: 32, speed: 80,  xp: 80, size: 17, aggro: 280, mini: 'Mayor' },
+];
+
+// Jefes: cada uno espera al final de uno de los cuatro caminos que salen de la aldea.
+// dist: distancia a la aldea en casillas; dir: dirección del camino.
+// Habilidades: slam (golpe en área con aviso), ring (anillo de proyectiles),
+// charge (embestida), summon (invoca esbirros).
+const BOSSES = [
+  { id: 'morbida', name: 'Mórbida, la Reina Slime',    shape: 'slime', color: '#d45fc4', dist: 70,  dir: [0, -1], size: 40, hp: 70,  atk: 9,  speed: 60,  xp: 40, abilities: ['slam', 'summon', 'slam'], summon: 'slime' },
+  { id: 'ferox',   name: 'Ferox, el Lobo Sombrío',     shape: 'wolf',  color: '#4a4458', dist: 105, dir: [1, 0],  size: 34, hp: 75,  atk: 11, speed: 115, xp: 45, abilities: ['charge', 'slam', 'summon'], summon: 'wolf' },
+  { id: 'osric',   name: 'Osric, el Rey Esqueleto',    shape: 'skel',  color: '#f2ecd0', dist: 140, dir: [0, 1],  size: 32, hp: 80,  atk: 12, speed: 75,  xp: 50, abilities: ['ring', 'summon', 'slam'], summon: 'skeleton' },
+  { id: 'gragmor', name: 'Gragmor, el Coloso de Piedra', shape: 'golem', color: '#6b665c', dist: 170, dir: [-1, 0], size: 46, hp: 100, atk: 14, speed: 50, xp: 60, abilities: ['slam', 'ring', 'charge'] },
 ];

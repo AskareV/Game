@@ -4,14 +4,17 @@
 'use strict';
 
 // ---------------------------------------------------------------- Constantes
-const TILE = 32, MAP_W = 120, MAP_H = 120;
-const VX = 60, VY = 60, VILLAGE_R = 7;          // centro y radio de la aldea (en casillas)
+const TILE = 32, MAP_W = 380, MAP_H = 380;
+const VX = 190, VY = 190, VILLAGE_R = 7;          // centro y radio de la aldea (en casillas)
 const VCX = (VX + 0.5) * TILE, VCY = (VY + 0.5) * TILE;
-const T = { GRASS: 0, TREE: 1, WATER: 2, PATH: 3, HOUSE: 4, FORGE: 5, ROCK: 6, FLOOR: 7 };
-const SOLID = [false, true, true, false, true, true, true, false];
+const T = { GRASS: 0, TREE: 1, WATER: 2, PATH: 3, HOUSE: 4, FORGE: 5, ROCK: 6, FLOOR: 7, ARENA: 8 };
+const SOLID = [false, true, true, false, true, true, true, false, false];
+const MAP_VERSION = 2;
+const RING_ROADS = [40, 95, 150];   // caminos circulares alrededor de la aldea (radio en casillas)
 const WORLD_SEED = 1337;
 const SAVE_KEY = 'ecos-valdren-save-v1';
-const MAX_INV = 24, MAX_UP = 10, MAX_POTIONS = 9, ENEMY_TARGET = 90;
+const MAX_INV = 24, MAX_UP = 10, MAX_POTIONS = 9, ENEMY_TARGET = 45;
+const BOSS_RESPAWN = 300, MINI_RESPAWN = 180;   // segundos
 
 // ---------------------------------------------------------------- Utilidades
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -54,6 +57,7 @@ const fbm = (x, y, s) => noise(x, y, s) * 0.6 + noise(x * 2, y * 2, s + 7) * 0.3
 const map = new Uint8Array(MAP_W * MAP_H);
 const deco = new Float32Array(MAP_W * MAP_H);
 const houses = [];
+const bossSpecs = [];   // posiciones de jefes y mini jefes
 let forge = null;
 let minimap = null;
 
@@ -73,7 +77,7 @@ function genMap(seed) {
       else if (d > VILLAGE_R + 2) {
         const w = fbm(x / 13, y / 13, seed), f = fbm(x / 5, y / 5, seed + 50);
         if (w < 0.3) t = T.WATER;
-        else if (f > 0.66 || hash(x, y, seed + 99) < 0.025) t = d > 38 ? T.ROCK : T.TREE;
+        else if (f > 0.66 || hash(x, y, seed + 99) < 0.025) t = d > 90 && hash(x, y, seed + 5) < 0.6 ? T.ROCK : T.TREE;
       }
       map[i] = t;
     }
@@ -93,19 +97,54 @@ function genMap(seed) {
   }
   forge = { x: VX + 3, y: VY + 2 };
   map[forge.y * MAP_W + forge.x] = T.FORGE;
+
+  // Caminos circulares: conectan las zonas y llevan a los mini jefes.
+  const setPath = (x, y) => {
+    if (x < 1 || y < 1 || x >= MAP_W - 1 || y >= MAP_H - 1 || tileDist(x, y) <= VILLAGE_R) return;
+    map[y * MAP_W + x] = T.PATH;
+  };
+  for (const r of RING_ROADS) {
+    for (let a = 0; a < Math.PI * 2; a += 0.4 / r) {
+      const x = Math.round(VX + Math.cos(a) * r), y = Math.round(VY + Math.sin(a) * r);
+      setPath(x, y); setPath(x + 1, y); setPath(x, y + 1); setPath(x + 1, y + 1);
+    }
+  }
+  // Arenas despejadas para los combates importantes.
+  const clearArena = (cx, cy, rad) => {
+    for (let y = cy - rad; y <= cy + rad; y++) for (let x = cx - rad; x <= cx + rad; x++) {
+      if (x < 1 || y < 1 || x >= MAP_W - 1 || y >= MAP_H - 1) continue;
+      if (Math.hypot(x - cx, y - cy) <= rad) map[y * MAP_W + x] = T.ARENA;
+    }
+  };
+  bossSpecs.length = 0;
+  for (const b of BOSSES) {
+    const tx = VX + b.dir[0] * b.dist, ty = VY + b.dir[1] * b.dist;
+    clearArena(tx, ty, 8);
+    bossSpecs.push({ kind: 'boss', id: b.id, def: b, x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE });
+  }
+  // Mini jefes: 6 en cada camino circular, lejos de los caminos rectos.
+  RING_ROADS.forEach((r, ri) => {
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + Math.PI / 6 + (hash(k, ri, seed + 21) - 0.5) * 0.5;
+      const tx = Math.round(VX + Math.cos(a) * r), ty = Math.round(VY + Math.sin(a) * r);
+      clearArena(tx, ty, 4);
+      bossSpecs.push({ kind: 'mini', id: `mini-${ri}-${k}`, x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE });
+    }
+  });
   buildMinimap();
 }
 
+// Biomas por distancia: pradera, bosque, tierras secas y páramo ceniciento.
 function grassColor(x, y) {
   const d = tileDist(x, y);
-  return d < 28 ? '#4b8b3b' : d < 48 ? '#3d7536' : '#6a6a4c';
+  return d < 40 ? '#4b8b3b' : d < 90 ? '#3d7536' : d < 140 ? '#6a6a4c' : '#5b5566';
 }
 
 function buildMinimap() {
   minimap = document.createElement('canvas');
   minimap.width = MAP_W; minimap.height = MAP_H;
   const m = minimap.getContext('2d');
-  const colors = { [T.TREE]: '#1f4a1c', [T.WATER]: '#2b62a3', [T.PATH]: '#9c7f55', [T.HOUSE]: '#9e3b2f', [T.FORGE]: '#ff8a2a', [T.ROCK]: '#55524a', [T.FLOOR]: '#b0915f' };
+  const colors = { [T.ARENA]: '#7a6f63', [T.TREE]: '#1f4a1c', [T.WATER]: '#2b62a3', [T.PATH]: '#9c7f55', [T.HOUSE]: '#9e3b2f', [T.FORGE]: '#ff8a2a', [T.ROCK]: '#55524a', [T.FLOOR]: '#b0915f' };
   for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++) {
     const t = map[y * MAP_W + x];
     m.fillStyle = t === T.GRASS ? grassColor(x, y) : colors[t];
@@ -145,10 +184,10 @@ function makeName(base, ri) {
   if (!adj) return base.name;
   return `${base.name} ${pick(adj)[base.g === 'f' ? 1 : 0]}`;
 }
-function makeItem(ilvl, boost = 0) {
+function makeItem(ilvl, boost = 0, minRarity = 0) {
   const slot = pick(Object.keys(SLOTS));
   const base = pick(ITEM_BASES[slot]);
-  const ri = rollRarity(ilvl, boost), r = RARITIES[ri];
+  const ri = Math.max(minRarity, rollRarity(ilvl, boost)), r = RARITIES[ri];
   const scale = (1 + ilvl * 0.3) * r.mult;
   const it = {
     id: uid(), slot, rarity: ri, ilvl, up: 0, bonus: {},
@@ -190,7 +229,7 @@ function newPlayer() {
   const p = {
     x: VCX, y: VCY + TILE * 2, dir: { x: 0, y: 1 },
     level: 1, xp: 0, points: 0, base: { fue: 1, def: 1, vit: 1, agi: 1 },
-    hp: 1, gold: 20, potions: 3, kills: 0,
+    hp: 1, gold: 20, potions: 3, kills: 0, defeated: [], mapV: MAP_VERSION,
     inv: [], eq: { arma: null, armadura: null, casco: null, anillo: null },
     atkCd: 0, swing: 0, swingDir: { x: 0, y: 1 }, hurtT: 0, potCd: 0, walk: 0,
   };
@@ -223,6 +262,7 @@ const xpNeed = (lvl) => Math.floor(25 * Math.pow(lvl, 1.6));
 // ---------------------------------------------------------------- Estado del mundo
 let state = 'title';           // title | play | inventory | forge | dead
 let enemies = [], loot = [], texts = [], logs = [];
+let hazards = [], projectiles = [], respawns = [];
 let time = 0, spawnT = 0, saveT = 0;
 let selected = null;           // id del objeto seleccionado en el inventario
 const keys = new Set();
@@ -252,27 +292,150 @@ function makeEnemy(px, py, lvl) {
     atkCd: 0, hitT: 0, anim: Math.random() * 10, wanderT: 0, wx: 0, wy: 0, face: 1,
   };
 }
-function spawnEnemy(minDist = 450) {
+// Los enemigos normales aparecen alrededor del jugador y desaparecen al quedar lejos.
+const nearBossHome = (px, py) => bossSpecs.some((b) => Math.hypot(b.x - px, b.y - py) < 11 * TILE);
+function spawnEnemy(minDist = 600) {
   for (let tries = 0; tries < 40; tries++) {
-    const tx = 1 + Math.floor(Math.random() * (MAP_W - 2)), ty = 1 + Math.floor(Math.random() * (MAP_H - 2));
-    if (solidTile(tx, ty)) continue;
-    const px = (tx + 0.5) * TILE, py = (ty + 0.5) * TILE;
-    if (inVillage(px, py) || Math.hypot(px - VCX, py - VCY) < (VILLAGE_R + 3) * TILE) continue;
-    if (Math.hypot(px - player.x, py - player.y) < minDist) continue;
-    enemies.push(makeEnemy(px, py, zoneLevel(px, py)));
+    const a = Math.random() * Math.PI * 2, r = rand(minDist, 1400);
+    const px = player.x + Math.cos(a) * r, py = player.y + Math.sin(a) * r;
+    const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
+    if (tx < 1 || ty < 1 || tx >= MAP_W - 1 || ty >= MAP_H - 1 || solidTile(tx, ty)) continue;
+    if (Math.hypot(px - VCX, py - VCY) < (VILLAGE_R + 3) * TILE || nearBossHome(px, py)) continue;
+    enemies.push(makeEnemy((tx + 0.5) * TILE, (ty + 0.5) * TILE, zoneLevel(px, py)));
     return;
+  }
+}
+
+function makeBoss(spec) {
+  const boss = spec.kind === 'boss';
+  const lvl = zoneLevel(spec.x, spec.y) + (boss ? 2 : 1);
+  const m = 1 + 0.35 * (lvl - 1), ma = 1 + 0.22 * (lvl - 1);
+  let src, abilities, name;
+  if (boss) {
+    src = spec.def; abilities = src.abilities; name = src.name;
+  } else {
+    const options = ENEMY_TYPES.filter((t) => t.tier <= lvl);
+    src = options[Math.floor(hash(spec.x, spec.y, 77) * Math.min(3, options.length)) + Math.max(0, options.length - 3)] || options[options.length - 1];
+    name = `${src.name} ${src.mini}`;
+    abilities = ['slam'];
+    if (src.speed >= 100) abilities.push('charge');
+    if (['skel', 'golem', 'wraith', 'demon'].includes(src.shape)) abilities.push('ring');
+  }
+  const hp = Math.round(src.hp * (boss ? 15 : 6) * m);
+  return {
+    type: { name: src.name, shape: src.shape, color: src.color, aggro: 0 }, lvl, elite: false,
+    x: spec.x, y: spec.y, home: { x: spec.x, y: spec.y }, hp, maxHp: hp,
+    atk: src.atk * ma * (boss ? 1.5 : 1.6),
+    xp: Math.round(src.xp * (1 + 0.4 * (lvl - 1)) * (boss ? 20 : 8)),
+    size: boss ? src.size : src.size * 1.8, speed: boss ? src.speed : src.speed * 0.9,
+    atkCd: 0, hitT: 0, anim: 0, wanderT: 0, wx: 0, wy: 0, face: 1,
+    persistent: true, boss: spec.kind, name, spec, abilities, summon: src.summon || src.id,
+    active: false, abilityT: 2, aggroR: boss ? 420 : 320, windup: 0, charge: 0, cvx: 0, cvy: 0,
+  };
+}
+
+function bossAbility(e, ab, nx, ny) {
+  const big = e.boss === 'boss';
+  if (ab === 'slam') {
+    // Círculos rojos que avisan antes de golpear: sal de ellos.
+    const n = big ? 3 : 1;
+    for (let i = 0; i < n; i++) {
+      const ox = i ? rand(-110, 110) : 0, oy = i ? rand(-110, 110) : 0;
+      hazards.push({ x: player.x + ox, y: player.y + oy, r: big ? 78 : 60, t: 0, delay: big ? 1 : 0.9, dmg: e.atk * 1.6, hit: false });
+    }
+  } else if (ab === 'ring') {
+    const n = big ? 18 : 10, off = Math.random() * Math.PI;
+    for (let i = 0; i < n; i++) {
+      const a = off + (i / n) * Math.PI * 2;
+      projectiles.push({ x: e.x, y: e.y, vx: Math.cos(a) * 190, vy: Math.sin(a) * 190, life: 3, dmg: e.atk * 0.6, color: e.type.color });
+    }
+  } else if (ab === 'charge') {
+    e.windup = 0.7; e.cvx = nx; e.cvy = ny;
+  } else if (ab === 'summon') {
+    const type = ENEMY_TYPES.find((t) => t.id === e.summon) || ENEMY_TYPES[0];
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const m = makeEnemy(e.x + Math.cos(a) * 60, e.y + Math.sin(a) * 60, Math.max(1, e.lvl - 2));
+      m.type = type; m.hp = m.maxHp = Math.round(type.hp * (1 + 0.35 * (m.lvl - 1))); m.elite = false; m.size = type.size; m.noLoot = true;
+      if (!blockedAt(m.x, m.y, m.size * 0.7)) enemies.push(m);
+    }
+    addText(e.x, e.y - e.size - 30, '¡Invocación!', '#ff9a5a', 15);
+  }
+}
+
+function updateBoss(e, dt, st, safe) {
+  const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+  e.atkCd -= dt; e.hitT -= dt; e.anim += dt;
+  if (!e.active) {
+    if (d < e.aggroR && !safe) {
+      e.active = true; e.abilityT = 1.5;
+      if (e.boss === 'boss') log(`¡${e.name} despierta!`, '#ff6b6b');
+    }
+    return;
+  }
+  // Si huyes o vuelves a la aldea, el jefe regresa a su arena y se cura.
+  if (d > 900 || safe || Math.hypot(e.x - e.home.x, e.y - e.home.y) > 1100) {
+    e.active = false; e.windup = 0; e.charge = 0; e.hp = e.maxHp; e.x = e.home.x; e.y = e.home.y;
+    return;
+  }
+  e.face = Math.sign(dx) || 1;
+  const touching = d < e.size + 14;
+  if (e.charge > 0) {
+    e.charge -= dt;
+    moveEnt(e, e.cvx * e.speed * 5 * dt, e.cvy * e.speed * 5 * dt, e.size * 0.6, true);
+    if (touching && e.atkCd <= 0) { e.atkCd = 1; hurtPlayer(e.atk * 1.5, st); }
+    return;
+  }
+  if (e.windup > 0) {
+    e.windup -= dt;
+    if (e.windup <= 0) e.charge = 0.55;
+    return;
+  }
+  if (!touching) moveEnt(e, (dx / d) * e.speed * dt, (dy / d) * e.speed * dt, e.size * 0.6, true);
+  if (touching && e.atkCd <= 0) { e.atkCd = 1; hurtPlayer(e.atk * rand(0.85, 1.15), st); if (state !== 'play') return; }
+  e.abilityT -= dt;
+  if (e.abilityT <= 0) {
+    // Los jefes atacan más seguido cuando les queda poca vida.
+    const rage = e.hp < e.maxHp * 0.4 ? 0.7 : 1;
+    e.abilityT = (e.boss === 'boss' ? rand(2.2, 3.2) : rand(3.5, 5)) * rage;
+    bossAbility(e, pick(e.abilities), dx / d, dy / d);
   }
 }
 
 function killEnemy(e) {
   player.kills++;
   gainXp(e.xp);
+  if (e.persistent) { killBoss(e); return; }
+  if (e.noLoot) return;
   const gold = Math.round((2 + e.lvl * 1.6) * rand(0.7, 1.3) * (e.elite ? 3 : 1));
   player.gold += gold;
   addText(e.x, e.y - 30, `+${gold} oro`, '#ffd34d', 13);
   if (Math.random() < (e.elite ? 1 : 0.2)) loot.push({ x: e.x, y: e.y, item: makeItem(e.lvl, e.elite ? 0.8 : 0), t: 0 });
   if (Math.random() < 0.1) loot.push({ x: e.x + 10, y: e.y + 4, potion: true, t: 0 });
   if (e.elite) log(`Has derrotado a un ${e.type.name} de élite`, '#ffd34d');
+}
+
+function killBoss(e) {
+  const big = e.boss === 'boss';
+  const gold = Math.round((2 + e.lvl * 1.6) * (big ? 40 : 10));
+  player.gold += gold;
+  addText(e.x, e.y - 40, `+${gold} oro`, '#ffd34d', 18);
+  const n = big ? 3 : 2;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    loot.push({ x: e.x + Math.cos(a) * 30, y: e.y + Math.sin(a) * 30, item: big ? makeItem(e.lvl + 2, 3, 2) : makeItem(e.lvl + 1, 1.5, 1), t: 0 });
+  }
+  loot.push({ x: e.x, y: e.y + 20, potion: true, t: 0 });
+  respawns.push({ spec: e.spec, at: time + (big ? BOSS_RESPAWN : MINI_RESPAWN) });
+  if (big) {
+    if (!player.defeated.includes(e.spec.id)) player.defeated.push(e.spec.id);
+    log(`¡Has derrotado a ${e.name}! (Jefes: ${player.defeated.length}/${BOSSES.length})`, '#ffa630');
+    addText(e.x, e.y - 80, '¡JEFE DERROTADO!', '#ffa630', 26);
+    if (player.defeated.length === BOSSES.length) log('¡Has vencido a los cuatro jefes! Valdren está a salvo... por ahora.', '#ffe066');
+    save();
+  } else {
+    log(`Has derrotado al mini jefe ${e.name}`, '#ff9a5a');
+  }
 }
 
 function gainXp(x) {
@@ -342,7 +505,8 @@ function die() {
 function respawn() {
   player.x = VCX; player.y = VCY + TILE * 2;
   player.hp = stats().maxHp;
-  enemies = enemies.filter((e) => Math.hypot(e.x - VCX, e.y - VCY) > 600);
+  enemies = enemies.filter((e) => e.persistent || Math.hypot(e.x - VCX, e.y - VCY) > 600);
+  hazards = []; projectiles = [];
   hide('death');
   state = 'play';
   save();
@@ -387,6 +551,11 @@ function update(dt) {
 
   // Enemigos
   for (const e of enemies) {
+    if (e.persistent) {
+      updateBoss(e, dt, st, safe);
+      if (state !== 'play') return;
+      continue;
+    }
     const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
     if (d > 1100) continue;
     e.atkCd -= dt; e.hitT -= dt; e.anim += dt;
@@ -443,8 +612,37 @@ function update(dt) {
   }
   loot = loot.filter((l) => !l.taken);
 
+  // Ataques especiales de los jefes.
+  for (const h of hazards) {
+    h.t += dt;
+    if (!h.hit && h.t >= h.delay) {
+      h.hit = true;
+      if (Math.hypot(player.x - h.x, player.y - h.y) < h.r + 6) { hurtPlayer(h.dmg, st); if (state !== 'play') return; }
+    }
+  }
+  hazards = hazards.filter((h) => h.t < h.delay + 0.25);
+  for (const p of projectiles) {
+    p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+    if (solidTile(Math.floor(p.x / TILE), Math.floor(p.y / TILE))) p.life = 0;
+    else if (Math.hypot(player.x - p.x, player.y - p.y) < 14) {
+      p.life = 0; hurtPlayer(p.dmg, st);
+      if (state !== 'play') return;
+    }
+  }
+  projectiles = projectiles.filter((p) => p.life > 0);
+
+  // Aparición y desaparición de enemigos alrededor del jugador.
+  enemies = enemies.filter((e) => e.persistent || Math.hypot(e.x - player.x, e.y - player.y) < 2300);
   spawnT -= dt;
-  if (spawnT <= 0) { spawnT = 1; if (enemies.length < ENEMY_TARGET) spawnEnemy(); }
+  if (spawnT <= 0) {
+    spawnT = 0.5;
+    const near = enemies.filter((e) => !e.persistent && Math.hypot(e.x - player.x, e.y - player.y) < 1600).length;
+    if (near < ENEMY_TARGET) spawnEnemy();
+  }
+  for (const r of respawns) {
+    if (time >= r.at && Math.hypot(player.x - r.spec.x, player.y - r.spec.y) > 900) { enemies.push(makeBoss(r.spec)); r.done = true; }
+  }
+  respawns = respawns.filter((r) => !r.done);
   saveT -= dt;
   if (saveT <= 0) { saveT = 15; save(); }
 }
@@ -463,7 +661,7 @@ function drawTile(t, x, y, sx, sy) {
       ctx.fillStyle = grass; ctx.fillRect(sx, sy, TILE, TILE);
       const d = tileDist(x, y);
       ctx.fillStyle = '#5a3d22'; ctx.fillRect(sx + 13, sy + 18, 6, 12);
-      ctx.fillStyle = d > 48 ? '#56523a' : d > 28 ? '#24502a' : '#2e6427';
+      ctx.fillStyle = d > 140 ? '#4a3f55' : d > 90 ? '#56523a' : d > 40 ? '#24502a' : '#2e6427';
       ctx.beginPath(); ctx.arc(sx + 16, sy + 13, 12 + r * 2, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.08)';
       ctx.beginPath(); ctx.arc(sx + 12, sy + 9, 5, 0, Math.PI * 2); ctx.fill();
@@ -483,6 +681,10 @@ function drawTile(t, x, y, sx, sy) {
       ctx.fillStyle = '#6f6c64';
       ctx.beginPath(); ctx.moveTo(sx + 4, sy + 28); ctx.lineTo(sx + 8, sy + 8); ctx.lineTo(sx + 20, sy + 4); ctx.lineTo(sx + 29, sy + 14); ctx.lineTo(sx + 28, sy + 28); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#8d8a80'; ctx.fillRect(sx + 10, sy + 9, 8, 4);
+      break;
+    case T.ARENA:
+      ctx.fillStyle = '#6e655a'; ctx.fillRect(sx, sy, TILE, TILE);
+      ctx.fillStyle = '#5f574d'; ctx.fillRect(sx, sy + 15, TILE, 2); ctx.fillRect(sx + ((y & 1) ? 8 : 24), sy, 2, 15); ctx.fillRect(sx + ((y & 1) ? 24 : 8), sy + 17, 2, 15);
       break;
     default: // aldea (suelo, casas y herrería se dibujan encima)
       ctx.fillStyle = '#b0915f'; ctx.fillRect(sx, sy, TILE, TILE);
@@ -604,14 +806,55 @@ function drawEnemy(e) {
       ctx.fillStyle = '#f4f0e0'; ctx.fillRect(sx - 6, sy + 2, 3, 5); ctx.fillRect(sx + 3, sy + 2, 3, 5);
       eyeY = sy - s * 0.35; eyeC = '#ff3030';
       break;
+    case 'wraith': {
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.arc(sx, sy - s * 0.3, s, Math.PI, 0);
+      const w = Math.sin(a * 8) * 3;
+      ctx.lineTo(sx + s, sy + s * 0.7); ctx.lineTo(sx + s * 0.5, sy + s * 0.4 + w); ctx.lineTo(sx, sy + s * 0.8); ctx.lineTo(sx - s * 0.5, sy + s * 0.4 - w); ctx.lineTo(sx - s, sy + s * 0.7);
+      ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+      eyeY = sy - s * 0.4; eyeC = '#0b2a3a';
+      break;
+    }
+    case 'demon':
+      ctx.beginPath(); ctx.arc(sx, sy, s, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2a1414';
+      ctx.beginPath(); ctx.moveTo(sx - s * 0.7, sy - s * 0.6); ctx.lineTo(sx - s * 0.9, sy - s * 1.4); ctx.lineTo(sx - s * 0.3, sy - s * 0.85); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(sx + s * 0.7, sy - s * 0.6); ctx.lineTo(sx + s * 0.9, sy - s * 1.4); ctx.lineTo(sx + s * 0.3, sy - s * 0.85); ctx.fill();
+      eyeY = sy - s * 0.3; eyeC = '#ffe14d';
+      break;
     case 'golem':
       ctx.fillRect(sx - s, sy - s, s * 2, s * 1.8);
       ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(sx - s * 0.4, sy - s * 0.2, 2, s); ctx.fillRect(sx + s * 0.3, sy - s * 0.8, 2, s * 0.7);
       eyeY = sy - s * 0.5; eyeC = '#5ff2ff';
       break;
   }
-  if (eyeC) { ctx.fillStyle = eyeC; ctx.fillRect(sx - s * 0.35, eyeY, 3, 3); ctx.fillRect(sx + s * 0.35 - 3, eyeY, 3, 3); }
+  const es = Math.max(3, Math.round(s / 6));
+  if (eyeC) { ctx.fillStyle = eyeC; ctx.fillRect(sx - s * 0.35, eyeY, es, es); ctx.fillRect(sx + s * 0.35 - es, eyeY, es, es); }
   if (e.elite) { ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sx, sy, s * 1.45, 0, Math.PI * 2); ctx.stroke(); }
+  if (e.persistent) {
+    // Corona y aura de jefe.
+    const big = e.boss === 'boss';
+    ctx.strokeStyle = big ? '#ff3b3b88' : '#ff9a5a77'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(sx, sy, s * 1.35 + Math.sin(time * 4) * 2, 0, Math.PI * 2); ctx.stroke();
+    const cy = sy - s * 1.25, cw = s * 0.9;
+    ctx.fillStyle = big ? '#ffcc33' : '#d9a03a';
+    ctx.beginPath(); ctx.moveTo(sx - cw / 2, cy + cw * 0.4); ctx.lineTo(sx - cw / 2, cy); ctx.lineTo(sx - cw / 4, cy + cw * 0.2); ctx.lineTo(sx, cy - cw * 0.1);
+    ctx.lineTo(sx + cw / 4, cy + cw * 0.2); ctx.lineTo(sx + cw / 2, cy); ctx.lineTo(sx + cw / 2, cy + cw * 0.4); ctx.closePath(); ctx.fill();
+    if (e.windup > 0) {
+      ctx.strokeStyle = 'rgba(255,60,60,0.5)'; ctx.lineWidth = s;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + e.cvx * 260, sy + e.cvy * 260); ctx.stroke();
+    }
+    const by = cy - 14;
+    ctx.font = `bold ${big ? 14 : 12}px system-ui, sans-serif`; ctx.textAlign = 'center';
+    ctx.fillStyle = '#000'; ctx.fillText(`${e.name} · Nv ${e.lvl}`, sx + 1, by + 1);
+    ctx.fillStyle = big ? '#ff6b6b' : '#ffb27a'; ctx.fillText(`${e.name} · Nv ${e.lvl}`, sx, by);
+    if (!big) {
+      const bw = s * 2.4;
+      ctx.fillStyle = '#000a'; ctx.fillRect(sx - bw / 2 - 1, by + 4, bw + 2, 7);
+      ctx.fillStyle = '#ff7a3a'; ctx.fillRect(sx - bw / 2, by + 5, bw * Math.max(0, e.hp / e.maxHp), 5);
+    }
+    return;
+  }
   // Barra de vida y nivel
   const near = Math.hypot(e.x - player.x, e.y - player.y) < 260;
   if (e.hp < e.maxHp || near) {
@@ -645,18 +888,41 @@ function drawHud() {
   bar(20, 60, 230, 12, player.xp / xpNeed(player.level), '#7c4fd6', `XP ${player.xp} / ${xpNeed(player.level)}`);
   ctx.textAlign = 'left'; ctx.font = '13px system-ui, sans-serif';
   ctx.fillStyle = '#ffd34d'; ctx.fillText(`● ${player.gold} oro`, 20, 94);
-  ctx.fillStyle = '#ff7a8a'; ctx.fillText(`⚗ ${player.potions} pociones (Q)`, 110, 94);
+  ctx.fillStyle = '#ff7a8a'; ctx.fillText(`⚗ ${player.potions} pociones`, 100, 94);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#ffa630'; ctx.fillText(`☠ ${player.defeated.length}/${BOSSES.length}`, 250, 94); ctx.textAlign = 'left';
   if (player.points > 0) {
     ctx.fillStyle = `rgba(255,224,102,${0.7 + Math.sin(time * 5) * 0.3})`; ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(`★ ${player.points} puntos sin usar — pulsa I`, 20, 108);
+    ctx.fillText(`★ ${player.points} puntos sin usar (I)`, 20, 108);
   }
 
-  // Minimapa
-  const ms = Math.min(150, W * 0.22), mx = W - ms - 10, my = 10;
+  // Minimapa de la zona cercana (M abre el mapa completo)
+  const ms = Math.min(150, W * 0.22), mx = W - ms - 10, my = 10, view = 100;
+  const ox = clamp(player.x / TILE - view / 2, 0, MAP_W - view), oy = clamp(player.y / TILE - view / 2, 0, MAP_H - view);
+  const toMini = (px, py) => [mx + (px / TILE - ox) * ms / view, my + (py / TILE - oy) * ms / view];
   ctx.fillStyle = '#000a'; ctx.fillRect(mx - 3, my - 3, ms + 6, ms + 6);
-  ctx.imageSmoothingEnabled = false; ctx.drawImage(minimap, mx, my, ms, ms);
-  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(mx + (player.x / TILE) * ms / MAP_W, my + (player.y / TILE) * ms / MAP_H, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(minimap, ox, oy, view, view, mx, my, ms, ms);
+  for (const e of enemies) {
+    if (!e.persistent) continue;
+    const [px, py] = toMini(e.x, e.y);
+    if (px < mx || py < my || px > mx + ms || py > my + ms) continue;
+    ctx.fillStyle = e.boss === 'boss' ? '#ff3b3b' : '#ff9a3a';
+    ctx.beginPath(); ctx.arc(px, py, e.boss === 'boss' ? 4 : 3, 0, Math.PI * 2); ctx.fill();
+  }
+  const [ppx, ppy] = toMini(player.x, player.y);
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ppx, ppy, 3, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = '#c9a24a'; ctx.strokeRect(mx - 0.5, my - 0.5, ms + 1, ms + 1);
+  ctx.fillStyle = '#ffffffaa'; ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText('M: mapa', mx + ms, my + ms + 14);
+
+  // Barra del jefe activo
+  const boss = enemies.filter((e) => e.persistent && e.active).sort((a, b) => (b.boss === 'boss') - (a.boss === 'boss'))[0];
+  if (boss && boss.boss === 'boss') {
+    const bw = Math.min(520, W - 40), bx = (W - bw) / 2, byy = W < 820 ? 130 : 22;
+    ctx.fillStyle = 'rgba(16,12,22,0.85)'; ctx.fillRect(bx - 8, byy - 6, bw + 16, 44);
+    ctx.textAlign = 'center'; ctx.font = 'bold 15px Georgia, serif'; ctx.fillStyle = '#ff8a7a';
+    ctx.fillText(`${boss.name} · Nivel ${boss.lvl}`, W / 2, byy + 11);
+    bar(bx, byy + 18, bw, 14, boss.hp / boss.maxHp, '#b3242b', `${Math.max(0, Math.ceil(boss.hp))} / ${boss.maxHp}`);
+  }
 
   // Registro de eventos
   ctx.textAlign = 'left'; ctx.font = '13px system-ui, sans-serif';
@@ -672,7 +938,7 @@ function drawHud() {
   }
   ctx.globalAlpha = 1;
   ctx.textAlign = 'right'; ctx.fillStyle = '#ffffff99'; ctx.font = '12px system-ui, sans-serif';
-  ctx.fillText('WASD mover · Espacio/clic atacar · Q poción · I personaje · E herrería', W - 12, H - 12);
+  ctx.fillText('WASD mover · Espacio/clic atacar · Q poción · I personaje · E herrería · M mapa', W - 12, H - 12);
 }
 
 function render() {
@@ -686,6 +952,23 @@ function render() {
   for (const h of houses) drawHouse(h);
   drawForge();
   for (const l of loot) drawLoot(l);
+  for (const h of hazards) {
+    const sx = h.x - cam.x, sy = h.y - cam.y, p = Math.min(1, h.t / h.delay);
+    if (h.hit) {
+      ctx.fillStyle = 'rgba(255,170,60,0.55)';
+      ctx.beginPath(); ctx.arc(sx, sy, h.r, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(220,30,30,0.18)'; ctx.strokeStyle = 'rgba(255,60,60,0.8)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(sx, sy, h.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,40,40,0.35)';
+      ctx.beginPath(); ctx.arc(sx, sy, h.r * p, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  for (const pr of projectiles) {
+    const sx = pr.x - cam.x, sy = pr.y - cam.y;
+    ctx.fillStyle = '#ff5a3a'; ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = pr.color; ctx.beginPath(); ctx.arc(sx, sy, 4, 0, Math.PI * 2); ctx.fill();
+  }
   const ents = enemies.filter((e) => Math.abs(e.x - player.x) < W && Math.abs(e.y - player.y) < H);
   ents.push(player);
   ents.sort((a, b) => a.y - b.y);
@@ -701,6 +984,43 @@ function render() {
     ctx.fillStyle = `rgba(200,0,0,${0.12 + Math.sin(time * 6) * 0.06})`; ctx.fillRect(0, 0, W, H);
   }
   drawHud();
+  if (state === 'map') drawWorldMap();
+}
+
+function drawWorldMap() {
+  ctx.fillStyle = 'rgba(8,6,12,0.88)'; ctx.fillRect(0, 0, W, H);
+  const size = Math.min(W - 32, H - 110), mx = (W - size) / 2, my = 50;
+  const k = size / (MAP_W * TILE);
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(minimap, mx, my, size, size);
+  ctx.strokeStyle = '#c9a24a'; ctx.lineWidth = 2; ctx.strokeRect(mx - 1, my - 1, size + 2, size + 2);
+  ctx.textAlign = 'center'; ctx.font = 'bold 20px Georgia, serif'; ctx.fillStyle = '#ffd34d';
+  ctx.fillText('Mapa de Valdren', W / 2, 32);
+  for (const spec of bossSpecs) {
+    const px = mx + spec.x * k, py = my + spec.y * k;
+    const alive = enemies.some((e) => e.spec === spec);
+    if (spec.kind === 'boss') {
+      const done = player.defeated.includes(spec.id);
+      ctx.fillStyle = alive ? '#ff3b3b' : '#777'; ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.fillText(done ? '✓' : '☠', px, py + 4);
+      ctx.fillStyle = '#ffb0a0'; ctx.font = '12px system-ui, sans-serif'; ctx.fillText(spec.def.name.split(',')[0], px, py - 13);
+    } else {
+      ctx.fillStyle = alive ? '#ff9a3a' : '#666'; ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.fillStyle = '#ffd34d'; ctx.beginPath(); ctx.arc(mx + VCX * k, my + VCY * k, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(mx + player.x * k, my + player.y * k, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
+  const legend = [['#fff', 'Tú'], ['#ffd34d', 'Aldea'], ['#ff3b3b', 'Jefe'], ['#ff9a3a', 'Mini jefe'], ['#777', 'Derrotado']];
+  ctx.font = '13px system-ui, sans-serif'; ctx.textAlign = 'left';
+  const widths = legend.map(([, t]) => ctx.measureText(t).width + 30);
+  let lx = W / 2 - widths.reduce((a, b) => a + b, 0) / 2;
+  const ly = my + size + 22;
+  legend.forEach(([c, t], i) => {
+    ctx.fillStyle = c; ctx.beginPath(); ctx.arc(lx + 5, ly - 4, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#d8cfb8'; ctx.fillText(t, lx + 14, ly);
+    lx += widths[i];
+  });
+  ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff88'; ctx.fillText('Pulsa M para cerrar', W / 2, ly + 18);
 }
 
 // ---------------------------------------------------------------- Menús (HTML)
@@ -874,9 +1194,14 @@ function loadSave() {
 function startGame(saved) {
   player = Object.assign(newPlayer(), saved || {});
   if (!saved) player.hp = stats().maxHp;
-  if (solidTile(Math.floor(player.x / TILE), Math.floor(player.y / TILE))) { player.x = VCX; player.y = VCY + TILE * 2; }
-  enemies = []; loot = []; texts = []; logs = [];
-  for (let i = 0; i < ENEMY_TARGET; i++) spawnEnemy(500);
+  // Las partidas del mapa anterior empiezan en la aldea del mapa nuevo.
+  if (player.mapV !== MAP_VERSION || solidTile(Math.floor(player.x / TILE), Math.floor(player.y / TILE))) {
+    player.x = VCX; player.y = VCY + TILE * 2; player.mapV = MAP_VERSION;
+  }
+  if (!Array.isArray(player.defeated)) player.defeated = [];
+  enemies = []; loot = []; texts = []; logs = []; hazards = []; projectiles = []; respawns = [];
+  for (const spec of bossSpecs) enemies.push(makeBoss(spec));
+  for (let i = 0; i < ENEMY_TARGET; i++) spawnEnemy(450);
   hide('title');
   state = 'play';
   log(saved ? '¡Bienvenido de vuelta a Valdren!' : 'Valdren te necesita: los monstruos acechan fuera de la aldea.', '#ffe9b0');
@@ -892,6 +1217,9 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyI' || e.code === 'Tab') openPanel('inventory');
     else if (e.code === 'KeyE' && nearForge()) openPanel('forge');
     else if (e.code === 'KeyQ') usePotion();
+    else if (e.code === 'KeyM') { state = 'map'; keys.clear(); mouse.down = false; }
+  } else if (state === 'map' && (e.code === 'KeyM' || e.code === 'Escape')) {
+    state = 'play';
   } else if ((state === 'inventory' || state === 'forge') && (e.code === 'Escape' || e.code === 'KeyI' || e.code === 'Tab' || (e.code === 'KeyE' && state === 'forge'))) {
     closePanels();
   } else if (state === 'dead' && (e.code === 'Enter' || e.code === 'Space')) {
