@@ -906,7 +906,13 @@ window.addEventListener('mouseup', () => { mouse.down = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 $('btn-new').addEventListener('click', () => {
-  if (loadSave() && !confirm('¿Empezar una partida nueva? Se borrará la partida guardada.')) return;
+  // Confirmación en dos clics (algunos entornos bloquean confirm()).
+  const btn = $('btn-new');
+  if (loadSave() && !btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = '¿Seguro? Se borra la partida guardada';
+    return;
+  }
   startGame(null);
 });
 $('btn-continue').addEventListener('click', () => { const s = loadSave(); if (s) startGame(s); });
