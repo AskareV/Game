@@ -1,0 +1,41 @@
+# Genera los ejecutables de Windows, Mac y Linux cada vez que se suben cambios del juego.
+# Los archivos quedan para descargar en la pestaña "Actions" de GitHub, dentro de cada ejecución.
+name: Ejecutables
+
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'main.js'
+      - 'css/**'
+      - 'js/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ecos-de-Valdren-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.AppImage
+          if-no-files-found: error

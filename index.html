@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ecos de Valdren</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="title" class="overlay">
+    <div class="title-box">
+      <h1>Ecos de Valdren</h1>
+      <p class="subtitle">Un RPG de acción: sube de nivel, reúne botín y forja tu leyenda.</p>
+      <div class="menu">
+        <button id="btn-continue" class="big hidden">Continuar partida</button>
+        <button id="btn-new" class="big">Nueva partida</button>
+      </div>
+      <div class="controls">
+        <div><kbd>WASD</kbd> / <kbd>Flechas</kbd> moverse</div>
+        <div><kbd>Espacio</kbd> / <kbd>Clic</kbd> atacar</div>
+        <div><kbd>Q</kbd> beber poción</div>
+        <div><kbd>I</kbd> personaje e inventario</div>
+        <div><kbd>E</kbd> usar la herrería</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="inventory" class="panel hidden"></div>
+  <div id="forge" class="panel hidden"></div>
+
+  <div id="death" class="overlay hidden">
+    <div class="title-box">
+      <h1 class="red">Has caído</h1>
+      <p id="death-msg" class="subtitle"></p>
+      <button id="btn-respawn" class="big">Volver a Valdren</button>
+    </div>
+  </div>
+
+  <script src="js/data.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

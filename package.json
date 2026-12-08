@@ -1,0 +1,25 @@
+{
+  "name": "ecos-de-valdren",
+  "productName": "Ecos de Valdren",
+  "version": "0.1.0",
+  "description": "RPG de acción 2D: sube de nivel, consigue botín y mejora tu equipo.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "44.12.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.ecosdevaldren.game",
+    "productName": "Ecos de Valdren",
+    "files": ["index.html", "main.js", "css/**", "js/**"],
+    "artifactName": "Ecos-de-Valdren-${version}-${os}-${arch}.${ext}",
+    "win": { "target": "portable" },
+    "mac": { "target": "zip", "identity": null },
+    "linux": { "target": "AppImage", "category": "Game" }
+  }
+}
